@@ -1081,6 +1081,31 @@ async function fillRent(tok, code){
     (small && small.rent ? '<p class="note" style="margin:6px 0 0">소규모 상가 기준으로 10평이면 월 약 <b>' + Math.round(small.rent * 33.058 / 10) + '만원</b>, 20평이면 약 <b>' + Math.round(small.rent * 66.116 / 10) + '만원</b>입니다. 한국부동산원 표본조사 평균이라 층·위치에 따라 실제 시세와 차이가 큽니다.</p>' : '');
 }
 
+// ---------- 권리금(서울시 2023 상가임대차 실태조사: 145개 상권 핵심 거리 1층 점포당 평균)
+let KM = null;
+const eok = v => v >= 10000 ? Math.floor(v / 10000) + '억' + (v % 10000 ? ' ' + fmt(v % 10000) : '') + '만원' : fmt(v) + '만원';
+async function fillKeymoney(tok, code){
+  if(!code) return;
+  const [ak] = await rest('area_keymoney?select=name,dist&code=eq.' + encodeURIComponent(code)).catch(() => []);
+  if(tok !== panelTok || !ak) return;
+  if(!KM) KM = await rest('keymoney?select=name,keymoney,deposit,facility').catch(() => null);
+  const el = $('km'); if(tok !== panelTok || !el || !KM || !KM.length) return;
+  const me = KM.find(x => x.name === ak.name); if(!me) return;
+  const rank = KM.filter(x => x.keymoney > me.keymoney).length + 1;
+  const avg = Math.round(KM.reduce((s, x) => s + x.keymoney, 0) / KM.length);
+  const total = me.keymoney + me.deposit + me.facility;
+  showSec('km');
+  el.innerHTML = '<p class="note" style="margin:0 0 6px">서울시 2023 상가임대차 실태조사 · 조사 상권 <b>' + esc(ak.name) + '</b>' +
+      (ak.dist > 300 ? '(약 ' + fmt(Math.round(ak.dist / 100) * 100) + 'm)' : '') + ' 핵심 거리 1층 점포 평균</p>' +
+    '<p style="margin:0">권리금 <b class="num">' + eok(me.keymoney) + '</b> <span class="note">· 조사 상권 ' + KM.length + '곳 중 ' + rank + '번째로 높음 (' + KM.length + '곳 평균 ' + eok(avg) + ')</span></p>' +
+    '<div class="tblwrap" style="margin-top:8px"><table><thead><tr><th>처음 드는 돈</th><th class="r">점포당</th></tr></thead><tbody>' +
+      '<tr><td>보증금</td><td class="r num">' + eok(me.deposit) + '</td></tr>' +
+      '<tr><td>권리금</td><td class="r num">' + eok(me.keymoney) + '</td></tr>' +
+      '<tr><td>시설투자비</td><td class="r num">' + eok(me.facility) + '</td></tr>' +
+      '<tr><td><b>합계</b></td><td class="r num"><b>' + eok(total) + '</b></td></tr>' +
+    '</tbody></table></div>';
+}
+
 // ---------- 학원·교습소(서울시 자료: 지금 등록된 곳만, 폐원은 매주 비교로 기록 중)
 async function fillAcademy(tok, args, jkey, where){
   const [st, list] = await Promise.all([
@@ -1113,13 +1138,14 @@ async function showArea(code){
     (best ? '<p class="note" style="margin-top:10px">이 상권에서 3년을 가장 잘 버틴 업종은 <b>'+esc(best.svc)+'</b>('+pct(best.s3,best.o3)+', '+best.o3+'곳 중)입니다.</p>' : '') +
     sec('a.tr', '상권 흐름', '<div id="tr"><p class="loading">매출·유동인구 흐름 불러오는 중…</p></div>', true) +
     sec('a.rn', '임대료·공실률', '<div id="rn"></div>', false, true) +
+    sec('a.km', '권리금', '<div id="km"></div>', false, true) +
     sec('a.sv', '업종별 생존율', svcTable(rows, 10), true) +
     sec('a.dt', '조건별로 보면', '<div id="dt"><p class="loading">조건별 통계 불러오는 중…</p></div>', false) +
     sec('a.st', '외국인 민박', '<div id="st"></div>', false, true) +
     sec('a.ac', '학원·교습소', '<div id="ac"></div>', false, true) + FOOT;
   if(a.lat) fly(a.lat, a.lon, Math.max(map.getZoom(), 15));
   toPanel();
-  fillAcademy(tok, {p_lat:0, p_lon:0, p_r:0, p_area:code}, null, '이 상권'); fillRent(tok, code);
+  fillAcademy(tok, {p_lat:0, p_lon:0, p_r:0, p_area:code}, null, '이 상권'); fillRent(tok, code); fillKeymoney(tok, code);
   if(a.lat) fillStay(tok, a.lat, a.lon, 500); else kpSet(tok, 'stay', '—', '');
   const sv = trendSvc();
   const [d, tr] = await Promise.all([
@@ -1177,6 +1203,7 @@ async function showBuilding(jkey){
     '</tbody></table></div>', true) +
     sec('b.land', '땅·건물', '<div id="land"><p class="loading">브이월드에서 불러오는 중…</p></div>', false) +
     sec('b.rn', '임대료·공실률', '<div id="rn"></div>', false, true) +
+    sec('b.km', '권리금', '<div id="km"></div>', false, true) +
     sec('b.dt', '조건별로 보면', '<div id="dt"><p class="loading">조건별 통계 불러오는 중…</p></div>', false) +
     sec('b.sv', '이 근처(300m)에서 오래 버틴 업종', svcTable(near, 10), false) +
     sec('b.st', '외국인 민박', '<div id="st"></div>', false, true) +
@@ -1184,7 +1211,7 @@ async function showBuilding(jkey){
   setMarker(b.lat, b.lon);
   fly(b.lat, b.lon, Math.max(map.getZoom(), 17));
   toPanel();
-  fillAcademy(tok, {p_lat:b.lat, p_lon:b.lon, p_r:300}, jkey, '반경 300m'); fillRent(tok, b.area_code);
+  fillAcademy(tok, {p_lat:b.lat, p_lon:b.lon, p_r:300}, jkey, '반경 300m'); fillRent(tok, b.area_code); fillKeymoney(tok, b.area_code);
   fillTrendKp(tok, b.area_code); fillStay(tok, b.lat, b.lon, 300);
   const [L, d] = await Promise.all([landP, detP]);
   if(tok !== panelTok) return;
@@ -1209,12 +1236,13 @@ async function showPoint(lat, lon, title, addr){
     sec('p.sv', '업종별 생존율', svcTable(near, 10) + '<p class="note">점(건물)을 누르면 그 건물의 이력을 볼 수 있습니다.</p>', true) +
     sec('p.land', '땅·건물', '<div id="land"><p class="loading">브이월드에서 불러오는 중…</p></div>', false) +
     sec('p.rn', '임대료·공실률', '<div id="rn"></div>', false, true) +
+    sec('p.km', '권리금', '<div id="km"></div>', false, true) +
     sec('p.dt', '조건별로 보면', '<div id="dt"><p class="loading">조건별 통계 불러오는 중…</p></div>', false) +
     sec('p.st', '외국인 민박', '<div id="st"></div>', false, true) +
     sec('p.ac', '학원·교습소', '<div id="ac"></div>', false, true) + FOOT;
   toPanel();
   const pa = areaAt(lat, lon);
-  fillAcademy(tok, {p_lat:lat, p_lon:lon, p_r:300}, null, '반경 300m'); fillRent(tok, pa && pa.code);
+  fillAcademy(tok, {p_lat:lat, p_lon:lon, p_r:300}, null, '반경 300m'); fillRent(tok, pa && pa.code); fillKeymoney(tok, pa && pa.code);
   fillTrendKp(tok, pa && pa.code); fillStay(tok, lat, lon, 300);
   const [L, d] = await Promise.all([landP, detP]);
   if(tok !== panelTok) return;

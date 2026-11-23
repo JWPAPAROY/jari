@@ -41,6 +41,10 @@ built = open(f'{T}/p_built.txt', encoding='utf-8').read().strip()
 rent = collections.defaultdict(dict)   # 상권 → {(종류, 분기): 행}
 for r in rd('rent'): rent[r['code']][(r['kind'], int(r['q']))] = r
 RQ = max((q for v in rent.values() for _, q in v), default=0)
+km = {r['code']: r for r in rd('km')}   # 상권 → 서울시 2023 실태조사 권리금(만 원)
+KM_ALL = sorted((i(r['keymoney']) for r in rd('kmall')), reverse=True)
+def won(v):   # 만 원 → '1억 1,026만원'
+    return f'{v // 10000}억' + (f' {v % 10000:,}만원' if v % 10000 else '원') if v >= 10000 else f'{v:,}만원'
 
 def near(code, k=6):
     a = areas[code]
@@ -72,7 +76,7 @@ import hashlib
 CSS_V = hashlib.md5(CSS.encode()).hexdigest()[:8]   # CSS가 바뀌면 주소가 바뀌어 캐시를 피함
 open(f'{DOCS}/p.css', 'w', encoding='utf-8', newline='\n').write(CSS)
 
-SRC_SHOP = '자료: 행정안전부 LOCALDATA 인허가, 서울시 상권분석서비스(상권 영역·추정매출), 서울시 학원·교습소 정보, 한국부동산원 상업용부동산 임대동향. 생존율은 2016년 이후 문을 연 가게 중 개업 후 N년이 지난 가게가 그 시점에 영업 중이었던 비율입니다.'
+SRC_SHOP = '자료: 행정안전부 LOCALDATA 인허가, 서울시 상권분석서비스(상권 영역·추정매출), 서울시 학원·교습소 정보, 한국부동산원 상업용부동산 임대동향, 서울시 2023 상가임대차 실태조사(권리금). 생존율은 2016년 이후 문을 연 가게 중 개업 후 N년이 지난 가게가 그 시점에 영업 중이었던 비율입니다.'
 def page(path, title, desc, body, kind, canon, src=SRC_SHOP):
     track = ("<script>try{var r=document.referrer,s='direct';if(r){var h=new URL(r).hostname;s=h===location.hostname?'internal':"
              "['google','naver','daum','bing'].find(function(k){return h.indexOf(k)>=0})||'other'}"
@@ -150,11 +154,21 @@ for code, a in areas.items():
             body += (f'<h2>임대료·공실률</h2><p class="sub">가까운 한국부동산원 조사 상권 <b>{e(reg)}</b> · {str(RQ)[:4]}년 {str(RQ)[4]}분기</p>'
                      '<div class="tw"><table><thead><tr><th></th><th class="r">평당 월세</th><th class="r">1년 변화</th><th class="r">공실률</th></tr></thead><tbody>'
                      + ''.join(trs) + '</tbody></table></div>')
+    k = km.get(code)
+    if k:
+        kv = i(k['keymoney']); avg = round(sum(KM_ALL) / len(KM_ALL)); rk = KM_ALL.index(kv) + 1
+        far = f' · {i(k["dist"]):,}m 떨어진 곳' if i(k['dist']) > 300 else ''
+        body += (f'<h2>권리금 {won(kv)}</h2><p class="sub">서울시 2023 상가임대차 실태조사 · 조사 상권 <b>{e(k["name"])}</b>{far} · 1층 점포 평균</p>'
+                 f'<p>조사 상권 {len(KM_ALL)}곳 중 <b class="num">{rk}</b>번째로 높습니다. {len(KM_ALL)}곳 평균은 {won(avg)}입니다.</p>'
+                 '<div class="tw"><table><tbody>'
+                 + ''.join(f'<tr><td>{t}</td><td class="r num">{won(i(k[f]))}</td></tr>' for t, f in (('보증금', 'deposit'), ('권리금', 'keymoney'), ('시설투자비', 'facility')))
+                 + f'<tr><td><b>합계</b></td><td class="r num"><b>{won(i(k["deposit"]) + kv + i(k["facility"]))}</b></td></tr></tbody></table></div>')
     nb = near(code)
     if nb:
         body += '<h2>가까운 상권</h2><div class="links">' + ''.join(f'<a href="{c}.html">{e(areas[c]["name"])}</a>' for c in nb) + '</div>'
     body += f'<h2>{e(gu)} 다른 상권</h2><p><a href="../g/{GU_CODE.get(gu, "")}.html">{e(gu)} 상권 전체 보기</a> · <a href="../list.html">서울 25개 구</a></p>'
     desc = (f'{name}({gu}) 상권 가게 3년 생존율 {pct(s3, o3)}' + (f', 업종별로 {SVL(best["svc"])} {pct(i(best["s3"]), i(best["o3"]))}' if best else '')
+            + (f', 권리금 {won(i(km[code]["keymoney"]))}' if code in km else '')
             + f'. 2016년 이후 인허가 기록으로 본 1·2·3년 생존율과 지금 영업 중인 가게.')
     page(f'a/{code}.html', f'{name} 상권 가게 생존율·폐업률 ({gu}) | jari', desc, body, 'area', f'a/{code}.html')
     urls.append(f'a/{code}.html')
