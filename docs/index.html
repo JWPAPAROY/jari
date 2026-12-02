@@ -163,6 +163,8 @@ dl.facts dd{margin:0}
 .good{color:var(--safe)} .bad{color:var(--risk)}
 .grade{display:inline-block; font-size:12px; font-weight:700; padding:2px 8px; border-radius:999px; color:#fff; white-space:nowrap}
 .flagchip{display:inline-block; font-size:11px; padding:1px 6px; border-radius:4px; background:var(--bg); color:var(--mid); border:1px solid var(--line); white-space:nowrap}
+.condbar{display:flex; flex-wrap:wrap; gap:6px; margin:0 0 8px}
+.condbar select{font-size:16px; padding:4px 6px; border-radius:6px}
 .kpis{display:grid; grid-template-columns:repeat(2,1fr); gap:8px; margin-top:10px}
 .kpis div{background:var(--bg); border-radius:8px; padding:9px 10px}
 .kpis b{display:block; font-family:var(--f-num); font-size:20px; line-height:1.2}
@@ -1017,12 +1019,49 @@ async function showHome(){
     survBlock(all, '') +
     '<div class="hint">' + ['망원동 415','연남동','송리단길','성수동2가','을지로3가'].map(t => '<button type="button" data-q="'+t+'">'+t+'</button>').join('') + '</div>' +
     '<h2>업종 바로 고르기</h2>' + svcChips(rows) +
+    sec('h.cd', '내 조건으로 보기', condHtml(null), true) +
     '<h2>업종별로 보면</h2>' + svcTable(rows, 100) + FOOT;
   $('panel').querySelectorAll('[data-q]').forEach(b => b.onclick = () => { $('q').value = b.dataset.q; doSearch(b.dataset.q, true); });
+  fillCond(panelTok, $('panel'));
   $('panel').querySelectorAll('[data-svc]').forEach(b => b.onclick = () => { $('svc').value = b.dataset.svc; $('svc').dispatchEvent(new Event('change')); });
   toPanel();
 }
 
+// ---------- 내 조건으로 보기: 업종·면적·층·운영 조합의 3년 생존율 (cohort_rate)
+let COND = {size:'', floor:'', chain:''}; try{ COND = {...COND, ...JSON.parse(localStorage.getItem('jari.cond') || '{}')}; }catch(e){}
+const COND_OPT = {size:['10평 미만','10~20평','20~30평','30평 이상'], floor:['1층','2층 이상','지하'], chain:[['f','개인 가게'],['t','프랜차이즈']]};
+function wilson(s, n){ if(!n) return [0, 0]; const z = 1.96, p = s/n, d = 1 + z*z/n, c = (p + z*z/(2*n)) / d, h = z * Math.sqrt(p*(1-p)/n + z*z/(4*n*n)) / d; return [c - h, c + h]; }
+function condHtml(area){
+  const sel = (k, opts, any) => '<select data-cond="'+k+'" aria-label="'+any+'"><option value="">'+any+'</option>' +
+    opts.map(o => { const [v, t] = Array.isArray(o) ? o : [o, o]; return '<option value="'+esc(v)+'"'+(COND[k] === v ? ' selected' : '')+'>'+esc(t)+'</option>'; }).join('') + '</select>';
+  return '<div class="condbar" data-area="'+esc(area || '')+'">' + sel('size', COND_OPT.size, '면적 전체') + sel('floor', COND_OPT.floor, '층 전체') + sel('chain', COND_OPT.chain, '운영 전체') + '</div><div class="condout"><p class="loading">계산 중…</p></div>';
+}
+async function fillCond(tok, root){
+  const bar = root.querySelector('.condbar'); if(!bar) return;
+  const area = bar.dataset.area || null, out = root.querySelector('.condout');
+  bar.querySelectorAll('select').forEach(s => s.onchange = () => { COND[s.dataset.cond] = s.value; try{ localStorage.setItem('jari.cond', JSON.stringify(COND)); }catch(e){} fillCond(panelTok, root); });
+  const svc = state.svc === '전체' ? null : state.svc;
+  const f = {p_svc: svc, p_size: COND.size || null, p_floor: COND.floor || null, p_chain: COND.chain ? COND.chain === 't' : null};
+  const asks = [['서울 · '+SVC_LABEL(), {p_svc: svc}], ['서울 · 고른 조건', f]];
+  if(area) asks.push(['이 상권 · 고른 조건', {...f, p_area: area}]);
+  const res = await Promise.all(asks.map(([, b]) => rpc('cohort_rate', b).then(r => r[0]).catch(() => null)));
+  if(tok !== panelTok || !out.isConnected) return;
+  const rows = asks.map(([t], i) => { const r = res[i] || {n:0, died:0}, n = +r.n, s = n - +r.died, [lo, hi] = wilson(s, n); return {t, n, s, v: n ? s/n : null, lo, hi}; });
+  const picked = !!(COND.size || COND.floor || COND.chain);
+  let h = '<div class="tblwrap"><table><thead><tr><th></th><th class="r">3년 생존</th><th class="col-bar" style="width:70px"></th><th class="r">95% 범위</th><th class="r">3년 표본</th></tr></thead><tbody>';
+  rows.forEach((r, i) => { if(i === 1 && !picked) return;
+    h += '<tr class="'+(r.n < 30 ? 'thin' : '')+'"><td>'+esc(r.t)+'</td><td class="r num"><b>'+(r.v == null ? '—' : Math.round(r.v*100)+'%')+'</b></td>' +
+      '<td class="col-bar">'+(r.v == null ? '' : '<div class="bar"><i style="width:'+(r.v*100).toFixed(0)+'%;background:'+color3(r.v)+'"></i></div>')+'</td>' +
+      '<td class="r num note">'+(r.n ? Math.round(r.lo*100)+'~'+Math.round(r.hi*100)+'%' : '—')+'</td><td class="r num note">'+fmt(r.n)+'</td></tr>'; });
+  h += '</tbody></table></div>';
+  const base = rows[0], mine = rows[1];
+  if(picked && base.v != null && mine.n >= 30){
+    const d = mine.v - base.v, sep = mine.lo > base.v || mine.hi < base.v;
+    h += '<p class="note" style="margin:6px 0 0">고른 조건은 서울 '+esc(SVC_LABEL())+' 전체보다 3년 생존율이 <b class="'+(d >= 0 ? 'good' : 'bad')+'">'+(d >= 0 ? '+' : '')+Math.round(d*100)+'%p</b>'+(sep ? '' : ' (95% 범위가 전체 값과 겹쳐 차이가 뚜렷하지 않음)')+'.</p>';
+  }
+  if(area && rows[2].n > 0 && rows[2].n < 30) h += '<p class="note" style="margin:4px 0 0">이 상권에서 같은 조건 가게는 '+rows[2].n+'곳뿐이라 서울 값을 기준으로 보세요.</p>';
+  out.innerHTML = h;
+}
 // 업종 바로 고르기: 최근에 고른 업종 + 기록이 많은 업종
 function svcChips(rows){
   let recent = []; try{ recent = JSON.parse(localStorage.getItem('jari.svcs') || '[]'); }catch(e){}
@@ -1140,12 +1179,13 @@ async function showArea(code){
     sec('a.rn', '임대료·공실률', '<div id="rn"></div>', false, true) +
     sec('a.km', '권리금', '<div id="km"></div>', false, true) +
     sec('a.sv', '업종별 생존율', svcTable(rows, 10), true) +
+    sec('a.cd', '내 조건으로 보기', condHtml(code), true) +
     sec('a.dt', '조건별로 보면', '<div id="dt"><p class="loading">조건별 통계 불러오는 중…</p></div>', false) +
     sec('a.st', '외국인 민박', '<div id="st"></div>', false, true) +
     sec('a.ac', '학원·교습소', '<div id="ac"></div>', false, true) + FOOT;
   if(a.lat) fly(a.lat, a.lon, Math.max(map.getZoom(), 15));
   toPanel();
-  fillAcademy(tok, {p_lat:0, p_lon:0, p_r:0, p_area:code}, null, '이 상권'); fillRent(tok, code); fillKeymoney(tok, code);
+  fillAcademy(tok, {p_lat:0, p_lon:0, p_r:0, p_area:code}, null, '이 상권'); fillRent(tok, code); fillKeymoney(tok, code); fillCond(tok, $('panel'));
   if(a.lat) fillStay(tok, a.lat, a.lon, 500); else kpSet(tok, 'stay', '—', '');
   const sv = trendSvc();
   const [d, tr] = await Promise.all([
