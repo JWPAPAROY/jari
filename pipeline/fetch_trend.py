@@ -1,5 +1,6 @@
 """서울시 상권분석서비스(OpenAPI) 분기 자료 → data/out/area_q.csv, area_sales.csv
 
+- 점포-상권(VwsmTrdarStorQq): 같은 업종 묶음으로 유사업종 점포 수(프랜차이즈 포함) → area_sales.stor (점포당 매출 계산용)
 - 추정매출-상권(VwsmTrdarSelngQq): 외식 10개 + 생활서비스·소매 일부(OTHER) 업종 (jari 업종 이름으로 바꿈) + 모든 업종 합계(ALL)
 - 길단위인구(VwsmTrdarFlpopQq), 상주인구(VwsmTrdarRepopQq), 직장인구(VwsmTrdarWrcPopltnQq), 상권변화지표(VwsmTrdarIxQq)
 사용: SEOUL_API_KEY=... python -I pipeline/fetch_trend.py [이미 있는 분기 ...]
@@ -75,16 +76,19 @@ if __name__ == '__main__':
             rec[r['TRDAR_CD']].update(ix=r['TRDAR_CHNGE_IX'], ix_nm=r['TRDAR_CHNGE_IX_NM'], opr=num(r, 'OPR_SALE_MT_AVRG'), cls=num(r, 'CLS_SALE_MT_AVRG'))
         for code, v in rec.items():
             wq.writerow([code, q] + [v.get(k, '') for k in ('flpop', 'flpop2030', 'repop', 'wrc', 'ix', 'ix_nm', 'opr', 'cls')])
+        def keys(cd):
+            if cd in FOOD: return ['ALL', FOOD[cd], '전체']
+            return ['ALL', OTHER[cd]] if cd in OTHER else ['ALL']
         agg = collections.defaultdict(lambda: [0.0, 0.0, 0.0])   # (상권, 업종) → 금액, 건수, 20·30대 금액
         for r in rows('VwsmTrdarSelngQq', q):
             amt, cnt, yng = num(r, 'THSMON_SELNG_AMT'), num(r, 'THSMON_SELNG_CO'), num(r, 'AGRDE_20_SELNG_AMT') + num(r, 'AGRDE_30_SELNG_AMT')
-            keys = ['ALL']
-            if r['SVC_INDUTY_CD'] in FOOD: keys += [FOOD[r['SVC_INDUTY_CD']], '전체']
-            elif r['SVC_INDUTY_CD'] in OTHER: keys.append(OTHER[r['SVC_INDUTY_CD']])
-            for k in keys:
+            for k in keys(r['SVC_INDUTY_CD']):
                 a = agg[(r['TRDAR_CD'], k)]; a[0] += amt; a[1] += cnt; a[2] += yng
+        stor = collections.Counter()   # (상권, 업종) → 유사업종 점포 수(프랜차이즈 포함). 매출 행이 있는 칸에만 붙인다
+        for r in rows('VwsmTrdarStorQq', q):
+            for k in keys(r['SVC_INDUTY_CD']): stor[(r['TRDAR_CD'], k)] += num(r, 'SIMILR_INDUTY_STOR_CO')
         for (code, svc), (amt, cnt, yng) in agg.items():
-            ws.writerow([code, q, svc, round(amt), round(cnt), round(yng)])
+            ws.writerow([code, q, svc, round(amt), round(cnt), round(yng), round(stor[(code, svc)]) or ''])
         print(f'{q}: 상권 {len(rec)}, 매출 {len(agg)}행', flush=True)
     fq.close(); fs.close()
     open(f'{OUT}/trend_quarters.txt', 'w').write(' '.join(map(str, todo)))
