@@ -30,15 +30,19 @@ jobs:
       - name: Install psql
         run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
       - name: Fetch
+        id: fetch
         run: python -I pipeline/fetch.py ${{ github.event.inputs.gus }}
       - name: Build
+        id: build
         run: python -I pipeline/build.py ${{ github.event.inputs.gus }}
       - name: Load
+        id: load
         env:
           JARI_DB_PASSWORD: ${{ secrets.JARI_DB_PASSWORD }}
           PSQL: psql
         run: bash pipeline/load.sh
       - name: Trend (서울시 상권분석 매출·인구, 새 분기만)
+        id: trend
         continue-on-error: true   # 이 단계가 실패해도 나머지 자료와 정적 페이지는 갱신
         env:
           JARI_DB_PASSWORD: ${{ secrets.JARI_DB_PASSWORD }}
@@ -49,6 +53,7 @@ jobs:
           python -I pipeline/fetch_trend.py $HAVE
           bash pipeline/load_trend.sh
       - name: Academy (서울시 학원·교습소, 사라진 곳은 폐원 기록)
+        id: academy
         continue-on-error: true   # 이 단계가 실패해도 나머지 자료와 정적 페이지는 갱신
         env:
           JARI_DB_PASSWORD: ${{ secrets.JARI_DB_PASSWORD }}
@@ -57,6 +62,7 @@ jobs:
           PSQL: psql
         run: bash pipeline/load_academy.sh
       - name: Rent (한국부동산원 임대료·공실률, 분기)
+        id: rent
         continue-on-error: true   # 이 단계가 실패해도 나머지 자료와 정적 페이지는 갱신
         env:
           JARI_DB_PASSWORD: ${{ secrets.JARI_DB_PASSWORD }}
@@ -64,6 +70,7 @@ jobs:
           PSQL: psql
         run: bash pipeline/load_rent.sh
       - name: Stay (외국인 민박·숙박 인허가, 단기체류 외국인 생활인구)
+        id: stay
         continue-on-error: true   # 이 단계가 실패해도 나머지 자료와 정적 페이지는 갱신
         env:
           JARI_DB_PASSWORD: ${{ secrets.JARI_DB_PASSWORD }}
@@ -71,6 +78,7 @@ jobs:
           PSQL: psql
         run: bash pipeline/load_stay.sh
       - name: House (국토교통부 주택 전월세 실거래, 법정동→행정동)
+        id: house
         continue-on-error: true   # 이 단계가 실패해도 나머지 자료와 정적 페이지는 갱신
         env:
           JARI_DB_PASSWORD: ${{ secrets.JARI_DB_PASSWORD }}
@@ -78,6 +86,7 @@ jobs:
           PSQL: psql
         run: bash pipeline/load_house.sh
       - name: Pages (상권·구·행정동 정적 페이지, sitemap)
+        id: pages
         env:
           JARI_DB_PASSWORD: ${{ secrets.JARI_DB_PASSWORD }}
           PSQL: psql
@@ -87,3 +96,13 @@ jobs:
           git config user.email "jari-bot@users.noreply.github.com"
           git add docs/a docs/g docs/d docs/list.html docs/stay.html docs/stay-law.html docs/sitemap.xml docs/p.css
           git diff --cached --quiet || { git commit -m "정적 페이지 갱신 $(date -u +%F)"; git pull --rebase -q && git push; }
+      - name: Notify (실패한 단계·DB 용량 → 텔레그램)
+        if: always()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+          JARI_DB_PASSWORD: ${{ secrets.JARI_DB_PASSWORD }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          PSQL: psql
+        run: |
+          DB_BYTES=$(bash ./db.sh -tAc "select pg_database_size('postgres')" 2>/dev/null || true) python -I pipeline/notify.py
