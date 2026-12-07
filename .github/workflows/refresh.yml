@@ -15,14 +15,16 @@ permissions:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: 실거래 원자료 캐시(지난 달 것은 다시 받지 않음)
-        uses: actions/cache@v4
+      # 복원·저장을 나눈다: actions/cache 는 작업이 성공해야만 저장해서, 집 월세 단계가 느려 취소된 주(11-22, 12-07)엔
+      # 받은 것이 다 버려지고 다음 주에 1,800번을 처음부터 다시 불렀다(12-07 국토부 API 호출당 약 4초 → 537번에서 시간 초과).
+      - name: 실거래 원자료 캐시 복원(지난 달 것은 다시 받지 않음)
+        uses: actions/cache/restore@v4
         with:
           path: data/raw/house
           key: house-${{ github.run_id }}
@@ -80,11 +82,19 @@ jobs:
       - name: House (국토교통부 주택 전월세 실거래, 법정동→행정동)
         id: house
         continue-on-error: true   # 이 단계가 실패해도 나머지 자료와 정적 페이지는 갱신
+        timeout-minutes: 50       # API 가 느린 주엔 여기서 끊고 정적 페이지로 넘어간다. 받은 달은 아래 캐시로 남아 다음 주에 이어 받음
         env:
           JARI_DB_PASSWORD: ${{ secrets.JARI_DB_PASSWORD }}
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           PSQL: psql
         run: bash pipeline/load_house.sh
+      - name: 실거래 원자료 캐시 저장(이번에 받은 만큼)
+        if: always()
+        continue-on-error: true   # 받은 게 없거나 같은 키가 이미 있으면(재실행) 저장 실패 — 갱신 결과와는 무관
+        uses: actions/cache/save@v4
+        with:
+          path: data/raw/house
+          key: house-${{ github.run_id }}
       - name: Pages (상권·구·행정동 정적 페이지, sitemap)
         id: pages
         env:
