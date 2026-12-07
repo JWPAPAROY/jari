@@ -233,7 +233,8 @@ def process_gu(gu, areas, idx, wl, wc):
     print(f'{gu}: 인허가 {len(stores):,}  코호트 {nc:,}', flush=True)
 
 if __name__ == '__main__':
-    gus = sys.argv[1:] or sorted(n for n in os.listdir(RAW) if os.path.isdir(f'{RAW}/{n}'))
+    # 구 폴더만 — data/raw 아래엔 house(전월세 캐시)·spop·dong 도 있다. 2026-12-07 주간 갱신이 house 를 구로 읽다 실패했다.
+    gus = sys.argv[1:] or sorted(n for n in os.listdir(RAW) if os.path.isdir(f'{RAW}/{n}') and n.endswith('구'))
     os.makedirs(OUT, exist_ok=True)
     areas = load_areas(); idx = grid_index(areas)
     with open(f'{OUT}/area.csv', 'w', encoding='utf-8', newline='') as fh:
